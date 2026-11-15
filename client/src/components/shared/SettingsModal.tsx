@@ -5,21 +5,26 @@
 
 import { useId } from 'react';
 import { Modal } from '../ui/Modal';
-import { BookIcon, MusicIcon, SoundIcon, VibrateIcon } from '../ui/Icons';
+import { BackIcon, BookIcon, CheckIcon, CopyIcon, MusicIcon, ShareIcon, SoundIcon, VibrateIcon } from '../ui/Icons';
 import { canVibrate } from '../../audio/haptics';
 import type { AudioPrefs } from '../../prefs';
+import { useInvite } from './useInvite';
 
 interface SettingsModalProps {
     audio: AudioPrefs;
     onChangeAudio: (next: Partial<AudioPrefs>) => void;
     /** Shown only where there is no other How to Play button (the game table) */
     onOpenRules?: () => void;
+    /** In a room: show its code, invite actions and Exit to lobby */
+    room?: { code: string; onExit: () => void };
     onClose: () => void;
 }
 
-export function SettingsModal({ audio, onChangeAudio, onOpenRules, onClose }: SettingsModalProps) {
+export function SettingsModal({ audio, onChangeAudio, onOpenRules, room, onClose }: SettingsModalProps) {
     return (
         <Modal title="Settings" onClose={onClose}>
+            <div className="panel-body settings-body">
+            {room && <RoomSection code={room.code} onExit={room.onExit} />}
             <div className="well settings-list">
                 <AudioRow
                     label="Music"
@@ -64,7 +69,33 @@ export function SettingsModal({ audio, onChangeAudio, onOpenRules, onClose }: Se
             <p className="settings-credits">
                 Music: “Happy Vibes” by Ruskerdax, “Party Theme” by gilzoide. Sounds: Kenney. All CC0.
             </p>
+            </div>
         </Modal>
+    );
+}
+
+function RoomSection({ code, onExit }: { code: string; onExit: () => void }) {
+    const { copied, copy, share, canShare } = useInvite(code);
+    return (
+        <div className="well settings-room">
+            <div className="settings-room-code">
+                <span className="settings-room-label">Room Code</span>
+                <span className="settings-room-value display" aria-label={code.split('').join(' ')}>{code}</span>
+            </div>
+            <div className="settings-room-actions">
+                <button type="button" className="btn btn-blue btn-sm" onClick={copy}>
+                    {copied ? <><CheckIcon /><span>Copied!</span></> : <><CopyIcon /><span>Copy link</span></>}
+                </button>
+                {canShare && (
+                    <button type="button" className="btn btn-yellow btn-sm" onClick={share}>
+                        <ShareIcon /><span>Share</span>
+                    </button>
+                )}
+            </div>
+            <button type="button" className="btn btn-red btn-block settings-exit" onClick={onExit}>
+                <BackIcon /><span>Exit to Lobby</span>
+            </button>
+        </div>
     );
 }
 

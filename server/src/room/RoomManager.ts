@@ -135,6 +135,14 @@ export class RoomManager {
     }
 
     /**
+     * Stop sending this room's messages to a player who left but keeps their seat.
+     * The room itself stays (even with no sockets) so they can come back.
+     */
+    detachSocket(roomCode: string, playerId: PlayerId): void {
+        this.rooms.get(roomCode)?.playerSockets.delete(playerId);
+    }
+
+    /**
      * Broadcast message to all players in a room
      */
     broadcast(roomCode: string, message: object, excludePlayer?: PlayerId): void {

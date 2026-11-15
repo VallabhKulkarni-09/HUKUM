@@ -152,6 +152,10 @@ function Table({
         const current = byId(gameState.currentTurnId);
         const who = current?.id === playerId ? 'You' : current?.name ?? 'Someone';
         if (dealing) return { text: shuffling ? 'Shuffling…' : 'Dealing…', tone: 'info' as const };
+        // A Vakkai / Hukum decision belongs to someone who left: the server waits for them
+        if ((phase === 'VAKKAI_DECISION' || phase === 'HUKUM_SELECTION') && current && !current.isBot && !current.isConnected) {
+            return { text: `Paused · waiting for ${current.name} to return…`, tone: 'info' as const };
+        }
         switch (phase) {
             case 'INITIAL_TOSS':
                 return null; // the toss shows its own prompt

@@ -5,6 +5,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ServerMessage, Card, PublicGameState, Suit, PlayerId, TeamId } from '../types';
 import { playSound, initSounds } from '../audio/soundManager';
+import { loadRoomSession, saveRoomSession, type RoomSession } from '../roomLink';
 
 const WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:3001';
 
@@ -41,9 +42,21 @@ interface UseWebSocketReturn {
     chatMessages: ChatMessage[];
     lastHandResult: HandResult | null;
 
+    /** Non-error message to show briefly (e.g. "Asha left the game"); `seq` changes per notice */
+    notice: { text: string; seq: number } | null;
+    /** The room this tab was last in (survives a refresh) */
+    session: RoomSession | null;
+    /** A rejoin request is waiting for the server */
+    rejoining: boolean;
+
     // Actions
     createRoom: (playerName: string, team: TeamId) => void;
+    /** Joining the room this tab was in also asks for the same seat back */
     joinRoom: (roomCode: string, playerName: string, team: TeamId) => void;
+    /** Go back into the session's room (same team, own seat if it's still free) */
+    rejoin: (playerName: string) => void;
+    /** Leave the room and return to the home screen */
+    leaveRoom: () => void;
     toggleSwitchRequest: () => void;
     addBot: (team: TeamId) => void;
     removeBot: (botId: PlayerId) => void;
@@ -74,8 +87,34 @@ export function useWebSocket(): UseWebSocketReturn {
     const [myCards, setMyCards] = useState<Card[]>([]);
     const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
     const [lastHandResult, setLastHandResult] = useState<HandResult | null>(null);
+    const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null);
+    const [session, setSessionState] = useState<RoomSession | null>(loadRoomSession);
+    const [rejoining, setRejoining] = useState(false);
 
     const messageHandlerRef = useRef<((message: ServerMessage) => void) | null>(null);
+    // Room messages are ignored unless we're in a room (a few can still arrive just after leaving)
+    const inRoomRef = useRef(false);
+    const playerIdRef = useRef<PlayerId | null>(null);
+    const rejoiningRef = useRef(false);
+    const sessionRef = useRef(session);
+
+    const setSession = useCallback((s: RoomSession | null) => {
+        sessionRef.current = s;
+        setSessionState(s);
+        saveRoomSession(s);
+    }, []);
+
+    const resetRoom = useCallback(() => {
+        inRoomRef.current = false;
+        playerIdRef.current = null;
+        setRoomCode(null);
+        setPlayerId(null);
+        setSeat(null);
+        setGameState(null);
+        setMyCards([]);
+        setChatMessages([]);
+        setLastHandResult(null);
+    }, []);
 
     // Handle incoming messages
     const handleMessage = useCallback((message: ServerMessage) => {
@@ -83,27 +122,41 @@ export function useWebSocket(): UseWebSocketReturn {
 
         switch (message.type) {
             case 'ROOM_CREATED':
-                console.log('Room created:', message.roomCode);
-                setRoomCode(message.roomCode);
-                setPlayerId(message.playerId);
-                setSeat(message.seat);
-                break;
-
             case 'ROOM_JOINED':
+                inRoomRef.current = true;
+                playerIdRef.current = message.playerId;
+                rejoiningRef.current = false;
+                setRejoining(false);
                 setRoomCode(message.roomCode);
                 setPlayerId(message.playerId);
                 setSeat(message.seat);
+                setChatMessages([]);
+                setSession({ roomCode: message.roomCode, playerId: message.playerId, team: message.seat % 2 === 0 ? 'A' : 'B', left: false });
                 break;
 
-            case 'GAME_STATE':
+            case 'GAME_STATE': {
+                if (!inRoomRef.current) break;
                 setGameState(message.state);
+                // Keep the remembered team current (team switches happen in the waiting room)
+                const me = message.state.players.find(p => p.id === playerIdRef.current);
+                const s = sessionRef.current;
+                if (me && s && s.team !== me.team) setSession({ ...s, team: me.team });
                 break;
+            }
 
             case 'PRIVATE_CARDS':
+                if (!inRoomRef.current) break;
                 setMyCards(message.cards);
                 break;
 
+            case 'PLAYER_LEFT':
+                if (!inRoomRef.current || message.playerId === playerIdRef.current) break;
+                setNotice(n => ({ text: `${message.playerName} left the game`, seq: (n?.seq ?? 0) + 1 }));
+                setTimeout(() => setNotice(n => (n && n.text === `${message.playerName} left the game` ? null : n)), 3000);
+                break;
+
             case 'CHAT_MESSAGE':
+                if (!inRoomRef.current) break;
                 setChatMessages(prev => [...prev, {
                     playerId: message.playerId,
                     playerName: message.playerName,
@@ -113,6 +166,7 @@ export function useWebSocket(): UseWebSocketReturn {
                 break;
 
             case 'HAND_END':
+                if (!inRoomRef.current) break;
                 setLastHandResult({
                     winnerTeam: message.winnerTeam,
                     points: message.points,
@@ -124,24 +178,26 @@ export function useWebSocket(): UseWebSocketReturn {
                 setErrorSeq(n => n + 1);
                 setError(message.message);
                 setTimeout(() => setError(null), 3000);
+                // A failed rejoin means that seat is gone: stop offering "Return to game"
+                if (rejoiningRef.current) {
+                    rejoiningRef.current = false;
+                    setRejoining(false);
+                    setSession(null);
+                }
                 break;
 
             case 'GO_HOME':
-                // Reset all room state to return to lobby
-                setRoomCode(null);
-                setPlayerId(null);
-                setSeat(null);
-                setGameState(null);
-                setMyCards([]);
-                setChatMessages([]);
-                setLastHandResult(null);
+                // Match over and everyone went home: nothing to return to
+                if (!inRoomRef.current) break;
+                resetRoom();
+                setSession(null);
                 break;
 
             default:
                 // Other messages - just log them
                 break;
         }
-    }, []);
+    }, [resetRoom, setSession]);
 
     // Store latest handler in ref
     messageHandlerRef.current = handleMessage;
@@ -218,8 +274,28 @@ export function useWebSocket(): UseWebSocketReturn {
     }, [send]);
 
     const joinRoom = useCallback((roomCode: string, playerName: string, team: TeamId) => {
-        send({ type: 'JOIN_ROOM', roomCode, playerName, team });
+        const s = sessionRef.current;
+        const rejoinId = s && s.roomCode === roomCode ? s.playerId : undefined;
+        send({ type: 'JOIN_ROOM', roomCode, playerName, team, rejoinId });
     }, [send]);
+
+    const rejoin = useCallback((playerName: string) => {
+        const s = sessionRef.current;
+        if (!s || globalWs?.readyState !== WebSocket.OPEN) return;
+        rejoiningRef.current = true;
+        setRejoining(true);
+        send({ type: 'JOIN_ROOM', roomCode: s.roomCode, playerName, team: s.team, rejoinId: s.playerId });
+    }, [send]);
+
+    const leaveRoom = useCallback(() => {
+        send({ type: 'LEAVE_ROOM' });
+        const s = sessionRef.current;
+        const phase = gameState?.phase;
+        const running = phase !== undefined && phase !== 'WAITING_FOR_PLAYERS' && phase !== 'READY_CHECK' && phase !== 'MATCH_END';
+        // During a game the seat is kept for us; in the waiting room (or after the match) it's gone
+        setSession(running && s ? { ...s, left: true } : null);
+        resetRoom();
+    }, [send, gameState?.phase, resetRoom, setSession]);
 
     const toggleSwitchRequest = useCallback(() => {
         send({ type: 'TOGGLE_SWITCH_REQUEST' });
@@ -286,8 +362,13 @@ export function useWebSocket(): UseWebSocketReturn {
         myCards,
         chatMessages,
         lastHandResult,
+        notice,
+        session,
+        rejoining,
         createRoom,
         joinRoom,
+        rejoin,
+        leaveRoom,
         toggleSwitchRequest,
         addBot,
         removeBot,

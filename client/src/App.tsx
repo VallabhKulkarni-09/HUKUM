@@ -10,10 +10,11 @@ import { ChatBox } from './components/ChatBox';
 import { RulesPanel } from './components/RulesPanel';
 import { SettingsModal } from './components/shared/SettingsModal';
 import { Modal } from './components/ui/Modal';
-import { AlertIcon, WifiOffIcon } from './components/ui/Icons';
+import { AlertIcon, BackIcon, WifiOffIcon } from './components/ui/Icons';
 import { playSound, soundManager } from './audio/soundManager';
 import { setHapticsEnabled } from './audio/haptics';
 import { loadAudioPrefs, loadName, saveAudioPrefs, saveName, type AudioPrefs } from './prefs';
+import { loadRoomSession, roomCodeFromPath } from './roomLink';
 import './App.css';
 
 // Apply saved audio settings before anything plays, and start decoding sounds
@@ -21,6 +22,16 @@ const initialAudio = loadAudioPrefs();
 soundManager.configure(initialAudio);
 setHapticsEnabled(initialAudio.vibration);
 soundManager.init();
+
+// Opened at /<ROOMCODE>: an invite link, or a refresh of this tab's own room.
+// The address bar goes back to "/" until we're actually in the room.
+const linkCode = roomCodeFromPath(window.location.pathname);
+if (window.location.pathname !== '/') window.history.replaceState(null, '', '/');
+/** This tab was in that room (refresh / reopened tab): go straight back to the seat */
+const resumeOnLoad = linkCode !== null && loadRoomSession()?.roomCode === linkCode;
+
+type RoomHistoryState = { hukumRoom?: string } | null;
+const historyRoom = () => (window.history.state as RoomHistoryState)?.hukumRoom;
 
 /** Button press feedback for every button except cards (cards have their own sounds) */
 function useTapSounds() {
@@ -47,8 +58,13 @@ function App() {
     myCards,
     chatMessages,
     lastHandResult,
+    notice,
+    session,
+    rejoining,
     createRoom,
     joinRoom,
+    rejoin,
+    leaveRoom,
     toggleSwitchRequest,
     addBot,
     removeBot,
@@ -69,6 +85,17 @@ function App() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [seenMessages, setSeenMessages] = useState(0);
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  // An invite link opens the Join dialog once; later visits to the home screen start clean
+  const [linkJoinCode, setLinkJoinCode] = useState(resumeOnLoad ? null : linkCode);
+  if (linkJoinCode && roomCode) setLinkJoinCode(null);
+
+  // Chat starts empty in every room
+  const [seenForRoom, setSeenForRoom] = useState(roomCode);
+  if (seenForRoom !== roomCode) {
+    setSeenForRoom(roomCode);
+    setSeenMessages(0);
+  }
 
   // Unread = messages that arrived while the chat popup was closed
   const unreadCount = chatOpen ? 0 : Math.max(0, chatMessages.length - seenMessages);
@@ -125,6 +152,62 @@ function App() {
     if (errorSeq > 0) playSound('error');
   }, [errorSeq]);
 
+  // Refreshed or reopened this tab's room: rejoin as soon as the socket is up
+  const autoRejoinDone = useRef(!resumeOnLoad);
+  useEffect(() => {
+    if (autoRejoinDone.current || !isConnected) return;
+    autoRejoinDone.current = true;
+    rejoin(playerName);
+  }, [isConnected, rejoin, playerName]);
+
+  // Address bar shows /<CODE> while in a room. Leaving (any way) steps back to "/".
+  const skipPop = useRef(false);
+  useEffect(() => {
+    if (roomCode) {
+      if (historyRoom() !== roomCode) window.history.pushState({ hukumRoom: roomCode }, '', `/${roomCode}`);
+    } else if (historyRoom()) {
+      skipPop.current = true;
+      window.history.back();
+    }
+  }, [roomCode]);
+
+  // Browser / phone Back while in a room: stay on the page and ask first
+  useEffect(() => {
+    const onPop = () => {
+      if (skipPop.current) {
+        skipPop.current = false;
+        return;
+      }
+      if (roomCode) {
+        window.history.pushState({ hukumRoom: roomCode }, '', `/${roomCode}`);
+        setLeaveAsk(true);
+      } else if (historyRoom()) {
+        // Forward into a room we've already left
+        window.history.replaceState(null, '', '/');
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [roomCode]);
+
+  const askLeave = () => {
+    setSettingsOpen(false);
+    setLeaveAsk(true);
+  };
+  const stay = useCallback(() => setLeaveAsk(false), []);
+  const confirmLeave = () => {
+    setLeaveAsk(false);
+    setChatOpen(false);
+    setSettingsOpen(false);
+    leaveRoom();
+  };
+
+  const phase = gameState?.phase;
+  const gameRunning = atTable && phase !== 'MATCH_END';
+  const resume = session && (session.left || rejoining) && !inRoom
+    ? { roomCode: session.roomCode, pending: rejoining, onResume: () => rejoin(playerName) }
+    : null;
+
   return (
     <>
       {inRoom ? (
@@ -160,6 +243,8 @@ function App() {
           onOpenSettings={openSettings}
           isConnected={isConnected}
           errorSeq={errorSeq}
+          initialJoinCode={linkJoinCode}
+          resume={resume}
         />
       )}
 
@@ -173,7 +258,32 @@ function App() {
       )}
 
       {settingsOpen && (
-        <SettingsModal audio={audio} onChangeAudio={changeAudio} onOpenRules={atTable ? openRules : undefined} onClose={closeSettings} />
+        <SettingsModal
+          audio={audio}
+          onChangeAudio={changeAudio}
+          onOpenRules={atTable ? openRules : undefined}
+          room={inRoom ? { code: roomCode!, onExit: askLeave } : undefined}
+          onClose={closeSettings}
+        />
+      )}
+
+      {inRoom && leaveAsk && (
+        <Modal title="Leave Game?" ribbon="red" onClose={stay}>
+          <div className="notice">
+            <BackIcon width={64} height={64} />
+            <p>
+              {gameRunning
+                ? 'Your cards will be played for you until you come back. You can return from the home screen.'
+                : atTable
+                  ? 'You’ll go back to the home screen.'
+                  : 'You’ll give up your seat in this room.'}
+            </p>
+            <div className="leave-actions">
+              <button type="button" className="btn btn-blue btn-lg" onClick={stay}><span>Stay</span></button>
+              <button type="button" className="btn btn-red btn-lg" onClick={confirmLeave}><span>Leave</span></button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {rulesOpen && <RulesPanel onClose={closeRules} />}
@@ -183,7 +293,7 @@ function App() {
           <div className="notice">
             <WifiOffIcon width={72} height={72} />
             <p className="display">We lost the connection to the game server.</p>
-            <p>Check your internet, then reload to reconnect. If you were in a game, join the same room code again to take back your seat.</p>
+            <p>Check your internet, then reload to reconnect. If you were in a game, we’ll put you back in your seat.</p>
             <button type="button" className="btn btn-lg btn-block" onClick={() => window.location.reload()}>
               <span>Reload</span>
             </button>
@@ -195,6 +305,12 @@ function App() {
         <div className="toast" role="alert" key={errorSeq}>
           <AlertIcon />
           <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div className="toast info" role="status" key={`n${notice.seq}`}>
+          <span>{notice.text}</span>
         </div>
       )}
     </>

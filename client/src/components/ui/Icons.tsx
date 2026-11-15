@@ -80,6 +80,12 @@ export const BackIcon = (p: P) => (
     </svg>
 );
 
+export const PlayIcon = (p: P) => (
+    <svg {...glyph} {...p}>
+        <path d="M9 5.5c0-1.6 1.7-2.5 3-1.7l14.2 10.5a2.1 2.1 0 0 1 0 3.4L12 28.2c-1.3.8-3-.1-3-1.7z" />
+    </svg>
+);
+
 export const CopyIcon = (p: P) => (
     <svg {...glyph} {...p}>
         <rect x="5.5" y="4.5" width="15" height="17" rx="3" fill="#cfe9ff" />

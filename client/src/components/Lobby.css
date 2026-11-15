@@ -428,3 +428,46 @@
     padding: 0 var(--sp-6) var(--sp-4);
   }
 }
+
+/* Return to Game (shown after leaving a running game) */
+.lobby-resume {
+  /* Room for the pulse (+3%) inside the screen edges */
+  width: min(calc(100vw - 32px - var(--safe-left) - var(--safe-right)), 440px);
+  margin-top: var(--sp-3);
+  padding-inline: var(--sp-4);
+  font-size: clamp(20px, 6vw, var(--fs-2xl));
+  white-space: nowrap;
+  animation: resume-pulse 1.6s ease-in-out infinite;
+}
+
+.lobby-resume-code {
+  padding: 0 10px;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r-pill);
+  background: rgba(23, 54, 92, 0.25);
+  font-size: var(--fs-md);
+  letter-spacing: 0.08em;
+}
+
+@keyframes resume-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-resume { animation: none; }
+}
+
+/* Short landscape: keep the mode cards on screen */
+@media (orientation: landscape) and (max-height: 540px) {
+  /* Same width as the two mode cards below it */
+  .lobby-resume {
+    width: calc(2 * min(30dvh + 70px, 220px) + clamp(12px, 3vw, 28px));
+    min-height: 44px;
+    margin-top: 0;
+    font-size: var(--fs-lg);
+  }
+  .lobby-resume + .mode-cards {
+    grid-template-columns: repeat(2, min(30dvh + 40px, 200px));
+  }
+}

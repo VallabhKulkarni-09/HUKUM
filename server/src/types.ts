@@ -183,7 +183,10 @@ export interface PublicToss {
 
 export type ClientMessage =
     | { type: 'CREATE_ROOM'; playerName: string; team: TeamId }
-    | { type: 'JOIN_ROOM'; roomCode: string; playerName: string; team: TeamId }
+    /** `rejoinId`: the player's previous ID in this room, to get the same seat back after leaving or a refresh */
+    | { type: 'JOIN_ROOM'; roomCode: string; playerName: string; team: TeamId; rejoinId?: PlayerId }
+    /** Leave the current room. In the lobby the seat is freed; during a game the seat is played automatically until the player rejoins */
+    | { type: 'LEAVE_ROOM' }
     | { type: 'TOGGLE_SWITCH_REQUEST' }
     | { type: 'ADD_BOT'; team: TeamId }
     | { type: 'REMOVE_BOT'; botId: PlayerId }
@@ -204,7 +207,7 @@ export type ServerMessage =
     | { type: 'ROOM_CREATED'; roomCode: string; playerId: PlayerId; seat: SeatPosition }
     | { type: 'ROOM_JOINED'; roomCode: string; playerId: PlayerId; seat: SeatPosition }
     | { type: 'PLAYER_JOINED'; player: Omit<Player, 'hand'> }
-    | { type: 'PLAYER_LEFT'; playerId: PlayerId }
+    | { type: 'PLAYER_LEFT'; playerId: PlayerId; playerName: string }
     | { type: 'PLAYER_READY'; playerId: PlayerId }
     | { type: 'SWITCH_REQUEST_UPDATED'; playerId: PlayerId; wantsSwitch: boolean }
     | { type: 'TEAMS_SWAPPED'; player1Id: PlayerId; player2Id: PlayerId }

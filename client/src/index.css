@@ -751,6 +751,66 @@ svg {
   gap: var(--sp-3);
 }
 
+/* Room box at the top of Settings: code, Copy link / Share, Exit to Lobby */
+.settings-room {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.settings-room-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px var(--sp-5) 4px;
+  border: var(--bw) solid var(--ink);
+  border-radius: var(--r-lg);
+  background: radial-gradient(100% 80% at 50% 0%, #ffffff 0%, var(--paper) 70%);
+  box-shadow: inset 0 -4px 0 rgba(150, 130, 90, 0.25);
+}
+
+.settings-room-label {
+  font-family: var(--font-display);
+  font-size: var(--fs-xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--blue-600);
+}
+
+.settings-room-value {
+  font-size: 32px;
+  letter-spacing: 0.14em;
+  margin-right: -0.14em;
+  line-height: 1.1;
+  color: var(--ink);
+  text-shadow: none;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.settings-room-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.settings-exit {
+  margin-top: var(--sp-1);
+}
+
+/* Leave-the-game confirmation */
+.leave-actions {
+  display: flex;
+  gap: var(--sp-3);
+  width: 100%;
+  margin-top: var(--sp-2);
+}
+
+.leave-actions .btn {
+  flex: 1;
+}
+
 .settings-credits {
   margin: var(--sp-3) 0 0;
   font-size: var(--fs-xs);
@@ -878,6 +938,17 @@ svg {
   text-shadow: var(--outline-1);
   transform: translateX(-50%);
   animation: toast-in var(--dur-slow) var(--ease-pop), toast-out var(--dur-slow) ease 2.6s forwards;
+}
+
+/* Information (not an error), e.g. "Asha left the game" */
+.toast.info {
+  background: linear-gradient(180deg, var(--blue-300), var(--blue-600));
+  box-shadow: inset 0 -4px 0 var(--blue-800), 0 4px 0 var(--ink), 0 10px 24px rgba(0, 0, 0, 0.3);
+}
+
+/* Error and notice together: push the notice below */
+.toast + .toast.info {
+  top: calc(var(--safe-top) + 72px);
 }
 
 .toast svg {

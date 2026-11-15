@@ -9,6 +9,7 @@ import type { PublicGameState, PublicPlayer, PlayerId, TeamId } from '../types';
 import { TableScene } from './scene/Scene';
 import { AvatarFrame } from './player/AvatarFrame';
 import { ChatIcon, CheckIcon, CloseIcon, CopyIcon, HelpIcon, PlusIcon, ShareIcon, SwapIcon, GearIcon } from './ui/Icons';
+import { useInvite } from './shared/useInvite';
 import './WaitingRoom.css';
 
 interface WaitingRoomProps {
@@ -47,7 +48,8 @@ export function WaitingRoom({
     onOpenRules,
     onOpenSettings,
 }: WaitingRoomProps) {
-    const [copied, setCopied] = useState(false);
+    // Copy / Share send the invite link (https://<site>/<CODE>)
+    const { copied, copy, share, canShare } = useInvite(roomCode);
     // Stable per room so it doesn't change on every re-render
     const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
 
@@ -55,25 +57,6 @@ export function WaitingRoom({
     const count = gameState.players.length;
     const isFull = count === 4;
     const readyCount = gameState.players.filter(p => p.isReady).length;
-    const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(roomCode);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1600);
-        } catch {
-            // Clipboard unavailable (insecure origin); the code stays visible and selectable
-        }
-    };
-
-    const share = async () => {
-        try {
-            await navigator.share({ title: 'Hukum', text: `Join my Hukum game! Room code: ${roomCode}` });
-        } catch {
-            // Share sheet dismissed
-        }
-    };
 
     const title = !isFull
         ? 'Waiting for players…'
@@ -108,7 +91,7 @@ export function WaitingRoom({
                 <span className="wr-code" aria-label={roomCode.split('').join(' ')}>{roomCode}</span>
                 <div className="wr-room-actions">
                     <button type="button" className="btn btn-blue btn-sm" onClick={copy}>
-                        {copied ? <><CheckIcon /><span>Copied!</span></> : <><CopyIcon /><span>Copy</span></>}
+                        {copied ? <><CheckIcon /><span>Copied!</span></> : <><CopyIcon /><span>Copy link</span></>}
                     </button>
                     {canShare && (
                         <button type="button" className="btn btn-yellow btn-sm" onClick={share}>

@@ -18,9 +18,11 @@ interface ModalProps {
     className?: string;
     /** Label read by screen readers; defaults to title */
     ariaLabel?: string;
+    /** 'field' (default): focus the first text field on open. 'panel': focus the dialog itself (no mobile keyboard) */
+    initialFocus?: 'field' | 'panel';
 }
 
-export function Modal({ title, children, onClose, ribbon = 'green', wide = false, className = '', ariaLabel }: ModalProps) {
+export function Modal({ title, children, onClose, ribbon = 'green', wide = false, className = '', ariaLabel, initialFocus = 'field' }: ModalProps) {
     const panelRef = useRef<HTMLDivElement>(null);
     // Element that had focus before the dialog opened (read before children autofocus)
     const [opener] = useState(() => document.activeElement as HTMLElement | null);
@@ -32,8 +34,10 @@ export function Modal({ title, children, onClose, ribbon = 'green', wide = false
     useEffect(() => {
         const panel = panelRef.current;
         if (panel && !panel.contains(document.activeElement)) {
-            const focusable = panel.querySelector<HTMLElement>('input, textarea, select')
-                ?? panel.querySelector<HTMLElement>('button:not(.panel-close)');
+            const focusable = initialFocus === 'panel'
+                ? null
+                : panel.querySelector<HTMLElement>('input, textarea, select')
+                    ?? panel.querySelector<HTMLElement>('button:not(.panel-close)');
             (focusable ?? panel).focus({ preventScroll: true });
         }
 
@@ -45,6 +49,8 @@ export function Modal({ title, children, onClose, ribbon = 'green', wide = false
             window.removeEventListener('keydown', onKey);
             opener?.focus?.({ preventScroll: true });
         };
+        // Runs once per open: initialFocus only matters for the first focus
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [opener]);
 
     return (

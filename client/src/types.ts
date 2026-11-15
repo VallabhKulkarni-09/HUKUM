@@ -97,7 +97,7 @@ export type ServerMessage =
     | { type: 'ROOM_CREATED'; roomCode: string; playerId: PlayerId; seat: SeatPosition }
     | { type: 'ROOM_JOINED'; roomCode: string; playerId: PlayerId; seat: SeatPosition }
     | { type: 'PLAYER_JOINED'; player: PublicPlayer }
-    | { type: 'PLAYER_LEFT'; playerId: PlayerId }
+    | { type: 'PLAYER_LEFT'; playerId: PlayerId; playerName: string }
     | { type: 'PLAYER_READY'; playerId: PlayerId }
     | { type: 'SWITCH_REQUEST_UPDATED'; playerId: PlayerId; wantsSwitch: boolean }
     | { type: 'TEAMS_SWAPPED'; player1Id: PlayerId; player2Id: PlayerId }

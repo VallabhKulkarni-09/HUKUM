@@ -3,12 +3,12 @@
 // Player chip (top-left), logo, two big mode cards, bottom nav.
 // ============================================
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TeamId } from '../types';
 import { LobbyBackground, Logo, Loader } from './scene/Scene';
 import { AvatarFrame } from './player/AvatarFrame';
 import { Modal } from './ui/Modal';
-import { BookIcon, DiceIcon, GearIcon } from './ui/Icons';
+import { BookIcon, DiceIcon, GearIcon, PlayIcon } from './ui/Icons';
 import { CardBack } from './cards/PlayingCard';
 import { NAME_MAX, randomName } from '../prefs';
 import './Lobby.css';
@@ -23,6 +23,10 @@ interface LobbyProps {
     isConnected: boolean;
     /** Server error counter; any change ends a pending create/join */
     errorSeq: number;
+    /** Opened from an invite link: start with the Join dialog showing this code */
+    initialJoinCode?: string | null;
+    /** The player left a running game: offer to go back to it */
+    resume?: { roomCode: string; pending: boolean; onResume: () => void } | null;
 }
 
 type Dialog = 'none' | 'profile' | 'create' | 'join';
@@ -36,10 +40,22 @@ export function Lobby({
     onOpenSettings,
     isConnected,
     errorSeq,
+    initialJoinCode,
+    resume,
 }: LobbyProps) {
-    const [dialog, setDialog] = useState<Dialog>('none');
+    const [dialog, setDialog] = useState<Dialog>(initialJoinCode ? 'join' : 'none');
     const [team, setTeam] = useState<TeamId>('A');
-    const [roomCode, setRoomCode] = useState('');
+    const [roomCode, setRoomCode] = useState(initialJoinCode ?? '');
+    // Code arrived complete from a link: focus Join Room, not the text box (no keyboard pop-up)
+    const [codeFromLink] = useState(Boolean(initialJoinCode));
+    const joinBtnRef = useRef<HTMLButtonElement>(null);
+    // The Join button is disabled until the socket connects; focus it once it's usable
+    const focusedJoin = useRef(false);
+    useEffect(() => {
+        if (!codeFromLink || focusedJoin.current || !isConnected || dialog !== 'join') return;
+        focusedJoin.current = true;
+        joinBtnRef.current?.focus({ preventScroll: true });
+    }, [codeFromLink, isConnected, dialog]);
     // Pending until the server answers (screen changes) or reports an error
     const [pendingAt, setPendingAt] = useState<number | null>(null);
     const isPending = pendingAt !== null && pendingAt === errorSeq;
@@ -73,6 +89,19 @@ export function Lobby({
 
             <section className="lobby-center">
                 <Logo />
+
+                {resume && (
+                    <button
+                        type="button"
+                        className="btn btn-lg lobby-resume"
+                        onClick={resume.onResume}
+                        disabled={!isConnected || resume.pending}
+                    >
+                        {resume.pending
+                            ? <Loader label="Returning to game" />
+                            : <><PlayIcon /><span>Return to Game</span><span className="lobby-resume-code">{resume.roomCode}</span></>}
+                    </button>
+                )}
 
                 <div className="mode-cards">
                     <button type="button" className="mode-card mode-new" onClick={() => setDialog('create')} disabled={!isConnected}>
@@ -139,7 +168,7 @@ export function Lobby({
             )}
 
             {dialog === 'join' && (
-                <Modal title="Join Game" onClose={close}>
+                <Modal title="Join Game" onClose={close} initialFocus={codeFromLink ? 'panel' : 'field'}>
                     <form className="lobby-form" onSubmit={(e) => { e.preventDefault(); join(); }}>
                         <PlayingAs name={playerName} onEdit={() => setDialog('profile')} />
                         <label className="field">
@@ -157,7 +186,7 @@ export function Lobby({
                                 spellCheck={false}
                                 enterKeyHint="go"
                                 aria-describedby="code-hint"
-                                autoFocus
+                                autoFocus={!codeFromLink}
                             />
                             <span id="code-hint" className={`field-hint ${roomCode.length > 0 && roomCode.length < 6 ? 'error' : ''}`}>
                                 {roomCode.length === 0
@@ -168,7 +197,7 @@ export function Lobby({
                             </span>
                         </label>
                         <TeamPicker team={team} onChange={setTeam} />
-                        <button type="submit" className="btn btn-lg btn-block" disabled={!isConnected || roomCode.length !== 6 || isPending}>
+                        <button ref={joinBtnRef} type="submit" className="btn btn-lg btn-block" disabled={!isConnected || roomCode.length !== 6 || isPending}>
                             {isPending ? <Loader label="Joining room" /> : <span>Join Room</span>}
                         </button>
                     </form>

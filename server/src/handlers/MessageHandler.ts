@@ -66,7 +66,11 @@ export function handleMessage(socket: WebSocket, data: string): void {
                 break;
 
             case 'JOIN_ROOM':
-                handleJoinRoom(socket, message.roomCode, message.playerName, message.team, roomManager);
+                handleJoinRoom(socket, message.roomCode, message.playerName, message.team, roomManager, message.rejoinId);
+                break;
+
+            case 'LEAVE_ROOM':
+                handleLeaveRoom(socket);
                 break;
 
             case 'TOGGLE_SWITCH_REQUEST':
@@ -133,8 +137,20 @@ export function handleMessage(socket: WebSocket, data: string): void {
  * Handle player disconnect
  */
 export function handleDisconnect(socket: WebSocket): void {
+    detachPlayer(socket, false);
+}
+
+/**
+ * Take the socket's player out of their room (socket closed, or LEAVE_ROOM).
+ * - Lobby phases: the player is removed and the seat freed.
+ * - During a game: the seat stays, marked disconnected. Cards are played for them;
+ *   a Vakkai / Hukum decision waits for them (the game pauses) until they rejoin.
+ * `keepSocket`: the socket stays open (LEAVE_ROOM), so stop sending this room's messages to it.
+ */
+function detachPlayer(socket: WebSocket, keepSocket: boolean): void {
     const playerId = socketToPlayer.get(socket);
     if (!playerId) return;
+    socketToPlayer.delete(socket);
 
     const roomCode = playerRooms.get(playerId);
     if (!roomCode) return;
@@ -143,14 +159,14 @@ export function handleDisconnect(socket: WebSocket): void {
     const room = roomManager.getRoom(roomCode);
     if (!room) return;
 
+    const player = room.engine.getPlayer(playerId);
+    const playerName = player?.name ?? 'A player';
     const phase = room.engine.getPhase();
     const isLobby = phase === 'WAITING_FOR_PLAYERS' || phase === 'READY_CHECK';
 
-    socketToPlayer.delete(socket);
-
     if (isLobby) {
         // LOBBY: fully remove player, free the seat
-        roomManager.broadcast(roomCode, { type: 'PLAYER_LEFT', playerId } as ServerMessage);
+        roomManager.broadcast(roomCode, { type: 'PLAYER_LEFT', playerId, playerName }, playerId);
         roomManager.removePlayer(roomCode, playerId);
         playerRooms.delete(playerId);
 
@@ -160,23 +176,28 @@ export function handleDisconnect(socket: WebSocket): void {
             updatedRoom.engine.forceReset();
             broadcastGameState(roomCode, roomManager);
         }
-        console.log(`[LOBBY] Player ${playerId.slice(0, 8)} removed from room ${roomCode}`);
-    } else {
-        // GAMEPLAY: mark disconnected, keep in game
-        const player = room.engine.getPlayer(playerId);
-        if (player) {
-            player.isConnected = false;
-            console.log(`[GAME] Player ${player.name} disconnected mid-game in room ${roomCode}`);
-        }
-
-        roomManager.broadcast(roomCode, { type: 'PLAYER_LEFT', playerId } as ServerMessage);
-        broadcastGameState(roomCode, roomManager);
-
-        // If it's this disconnected player's turn, auto-play after a delay
-        scheduleAutoTurn(roomCode, roomManager);
-        // During the toss the server picks for them
-        if (phase === 'INITIAL_TOSS') scheduleToss(roomCode, roomManager);
+        console.log(`[LOBBY] Player ${playerId.slice(0, 8)} ${keepSocket ? 'left' : 'removed from'} room ${roomCode}`);
+        return;
     }
+
+    // GAMEPLAY: mark disconnected, keep the seat
+    if (player) {
+        player.isConnected = false;
+        console.log(`[GAME] Player ${player.name} ${keepSocket ? 'left' : 'disconnected'} mid-game in room ${roomCode}`);
+    }
+    if (keepSocket) roomManager.detachSocket(roomCode, playerId);
+
+    roomManager.broadcast(roomCode, { type: 'PLAYER_LEFT', playerId, playerName }, playerId);
+    broadcastGameState(roomCode, roomManager);
+
+    // If it's this player's card to play, auto-play after a delay
+    scheduleAutoTurn(roomCode, roomManager);
+    // During the toss the server picks for them
+    if (phase === 'INITIAL_TOSS') scheduleToss(roomCode, roomManager);
+}
+
+function handleLeaveRoom(socket: WebSocket): void {
+    detachPlayer(socket, true);
 }
 
 /**
@@ -353,6 +374,9 @@ function resolveTrickAndContinue(roomCode: string, roomManager: RoomManager): vo
 // ============================================
 
 function handleCreateRoom(socket: WebSocket, playerName: string, team: TeamId, roomManager: RoomManager): void {
+    // Already in a room on this socket (e.g. after Home): leave it first so its messages stop
+    if (socketToPlayer.has(socket)) detachPlayer(socket, true);
+
     const result = roomManager.createRoom(playerName, team, socket);
 
     if (!result) {
@@ -382,19 +406,29 @@ function handleCreateRoom(socket: WebSocket, playerName: string, team: TeamId, r
     }
 }
 
-function handleJoinRoom(socket: WebSocket, roomCode: string, playerName: string, team: TeamId, roomManager: RoomManager): void {
+const TEAM_NAMES: Record<TeamId, string> = { A: 'Alpha', B: 'Bravo' };
+
+function handleJoinRoom(socket: WebSocket, rawCode: string, playerName: string, team: TeamId, roomManager: RoomManager, rejoinId?: PlayerId): void {
+    const roomCode = String(rawCode ?? '').trim().toUpperCase();
     const room = roomManager.getRoom(roomCode);
     if (!room) {
         sendError(socket, 'Room not found');
         return;
     }
 
+    // Already in a room on this socket (e.g. after Home): leave it first so its messages stop
+    if (socketToPlayer.has(socket)) detachPlayer(socket, true);
+
     const phase = room.engine.getPhase();
     const isGameplay = phase !== 'WAITING_FOR_PLAYERS' && phase !== 'READY_CHECK';
 
     // Check for rejoin: is there a disconnected player on this team?
     if (isGameplay) {
-        const disconnectedPlayer = room.engine.getDisconnectedPlayerOnTeam(team);
+        // Prefer the player's own previous seat; otherwise any disconnected seat on the team
+        const previous = rejoinId ? room.engine.getPlayer(rejoinId) : undefined;
+        const disconnectedPlayer = previous && !previous.isBot && !previous.isConnected
+            ? previous
+            : room.engine.getDisconnectedPlayerOnTeam(team);
         if (disconnectedPlayer) {
             // REJOIN: take over the disconnected player's seat
             const oldId = disconnectedPlayer.id;
@@ -430,16 +464,30 @@ function handleJoinRoom(socket: WebSocket, roomCode: string, playerName: string,
                 return;
             }
         } else {
-            sendError(socket, 'Game in progress. No disconnected seat available on your team.');
+            const other: TeamId = team === 'A' ? 'B' : 'A';
+            sendError(socket, room.engine.getDisconnectedPlayerOnTeam(other)
+                ? `This game has already started. A seat is free on Team ${TEAM_NAMES[other]}.`
+                : 'This game has already started');
             return;
         }
     }
 
     // Normal join (lobby phase)
+    const players = room.engine.getAllPlayers();
+    if (players.length >= 4) {
+        sendError(socket, 'Room is full');
+        return;
+    }
+    if (players.filter(p => p.team === team).length >= 2) {
+        const other: TeamId = team === 'A' ? 'B' : 'A';
+        sendError(socket, `Team ${TEAM_NAMES[team]} is full. Pick Team ${TEAM_NAMES[other]}.`);
+        return;
+    }
+
     const result = roomManager.joinRoom(roomCode, playerName, team, socket);
 
     if (!result) {
-        sendError(socket, 'Failed to join room (room full, team full, or not found)');
+        sendError(socket, 'Room is full');
         return;
     }
 
