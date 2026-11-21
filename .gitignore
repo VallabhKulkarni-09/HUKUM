@@ -44,5 +44,7 @@ docs/
 *.md
 *.txt
 .env.example
+# The public project README is the one Markdown file on GitHub (owner's request)
+!/README.md
 # Font licences must ship with the fonts (SIL Open Font License)
 !client/src/assets/fonts/LICENSE-*.txt
